@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kitchen Display System</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Kitchen Display System</h1>
+      <p>Auto-refreshes every 4 seconds</p>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <a href="/menu?table=1" target="_blank" class="btn btn-outline" style="text-decoration:none;">Customer View</a>
+      <a href="/admin" target="_blank" class="btn btn-outline" style="text-decoration:none;">Admin Panel</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="ordersGrid" class="dash-grid">
+      <p>Loading active orders...</p>
+    </div>
+  </main>
+
+  <script>
+    async function loadOrders() {
+      const res = await fetch("/api/orders");
+      const orders = await res.json();
+      const grid = document.getElementById("ordersGrid");
+
+      if (orders.length === 0) {
+        grid.innerHTML = `
+          <div class="card">
+            <h3>No Active Orders</h3>
+            <p style="color:#6b7280; margin-top:6px;">New orders placed from any table will appear here automatically.</p>
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = orders.map(order => {
+        const itemsHtml = order.items.map(i => `
+          <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #f3f4f6;">
+            <span><strong>${i.quantity}x</strong> ${i.name}</span>
+            <span>₹${(i.price_at_order * i.quantity).toFixed(0)}</span>
+          </div>
+        `).join("");
+
+        let actionBtn = "";
+        if (order.status === "Pending") {
+          actionBtn = `<button class="btn" style="width:100%; background:#2563eb;" onclick="updateStatus(${order.order_id}, 'Preparing')">Start Preparing</button>`;
+        } else if (order.status === "Preparing") {
+          actionBtn = `<button class="btn" style="width:100%; background:#16a34a;" onclick="updateStatus(${order.order_id}, 'Served')">Mark as Served</button>`;
+        } else if (order.status === "Served") {
+          actionBtn = `<button class="btn btn-outline" style="width:100%;" onclick="updateStatus(${order.order_id}, 'Paid')">Mark Paid &amp; Close Table</button>`;
+        }
+
+        return `
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <div>
+                <span class="table-badge">Table #${order.table_number}</span>
+                <strong style="margin-left:8px;">Order #${order.order_id}</strong>
+              </div>
+              <span class="status-pill status-${order.status}">${order.status}</span>
+            </div>
+
+            <div style="margin-bottom:12px;">
+              ${itemsHtml}
+            </div>
+
+            <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:12px;">
+              <span>Total</span>
+              <span>₹${order.total_amount.toFixed(0)}</span>
+            </div>
+
+            ${actionBtn}
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function updateStatus(orderId, status) {
+      const res = await fetch(`/api/orders/${orderId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status })
+      });
+      if (res.ok) {
+        loadOrders();
+      } else {
+        alert("Failed to update order status.");
+      }
+    }
+
+    loadOrders();
+    setInterval(loadOrders, 4000);
+  </script>
+</body>
+</html>

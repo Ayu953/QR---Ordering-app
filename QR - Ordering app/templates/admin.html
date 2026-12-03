@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin &amp; QR Generator</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Restaurant Admin Panel</h1>
+      <p>Menu Management &amp; Table QR Generator</p>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <a href="/kitchen" target="_blank" class="btn btn-outline" style="text-decoration:none;">Kitchen View</a>
+      <a href="/menu?table=1" target="_blank" class="btn btn-outline" style="text-decoration:none;">Customer Menu</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Stats Summary -->
+    <div class="dash-grid" style="margin-bottom:20px;">
+      <div class="card">
+        <p style="color:#6b7280; font-size:0.85rem;">Total Orders</p>
+        <h2 id="statTotalOrders" style="font-size:1.6rem; margin-top:4px;">0</h2>
+      </div>
+      <div class="card">
+        <p style="color:#6b7280; font-size:0.85rem;">Active Orders</p>
+        <h2 id="statActiveOrders" style="font-size:1.6rem; margin-top:4px;">0</h2>
+      </div>
+      <div class="card">
+        <p style="color:#6b7280; font-size:0.85rem;">Collected Revenue</p>
+        <h2 id="statRevenue" style="font-size:1.6rem; margin-top:4px; color:#16a34a;">₹0</h2>
+      </div>
+    </div>
+
+    <!-- QR Code Generator & Add Dish -->
+    <div class="dash-grid" style="margin-bottom:20px;">
+      <!-- Table QR Generator -->
+      <div class="card">
+        <h3 style="margin-bottom:10px;">Generate Table QR Code</h3>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input type="number" id="qrTableInput" class="search-input" value="1" min="1" placeholder="Table Number" />
+          <button class="btn" onclick="generateQR()">Generate QR</button>
+        </div>
+        <div id="qrResult" style="text-align:center;">
+          <p style="color:#6b7280; font-size:0.85rem;">Enter a table number and click Generate QR.</p>
+        </div>
+      </div>
+
+      <!-- Add Menu Item -->
+      <div class="card">
+        <h3 style="margin-bottom:10px;">Add New Dish</h3>
+        <form id="addDishForm" onsubmit="addDish(event)" style="display:flex; flex-direction:column; gap:10px;">
+          <input type="text" id="dishName" class="search-input" placeholder="Dish Name (e.g., Garlic Naan)" required />
+          <input type="text" id="dishCategory" class="search-input" placeholder="Category (e.g., Breads, Starters)" required />
+          <input type="number" id="dishPrice" class="search-input" placeholder="Price in ₹ (e.g., 70)" min="1" step="0.01" required />
+          <label class="veg-toggle" style="width:fit-content;">
+            <input type="checkbox" id="dishIsVeg" checked />
+            Vegetarian Dish
+          </label>
+          <button type="submit" class="btn">Add to Menu</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Menu Inventory & Stock Toggle -->
+    <div class="card">
+      <h3 style="margin-bottom:12px;">Manage Menu Availability</h3>
+      <div id="adminMenuList">Loading items...</div>
+    </div>
+  </main>
+
+  <script>
+    async function loadStats() {
+      const res = await fetch("/api/stats");
+      const data = await res.json();
+      document.getElementById("statTotalOrders").textContent = data.total_orders;
+      document.getElementById("statActiveOrders").textContent = data.active_orders;
+      document.getElementById("statRevenue").textContent = `₹${data.total_revenue.toFixed(0)}`;
+    }
+
+    async function generateQR() {
+      const tableNum = document.getElementById("qrTableInput").value;
+      if (!tableNum || tableNum < 1) return;
+
+      const res = await fetch(`/api/qr/${tableNum}`);
+      const data = await res.json();
+
+      document.getElementById("qrResult").innerHTML = `
+        <img src="${data.qr_image_url}?t=${Date.now()}" alt="Table ${data.table_number} QR" style="width:180px; height:180px; border:1px solid #e5e7eb; border-radius:8px; padding:6px;" />
+        <p style="font-size:0.8rem; color:#6b7280; margin:8px 0; word-break:break-all;">${data.target_url}</p>
+        <a href="${data.qr_image_url}" download="table_${data.table_number}_qr.png" class="btn btn-outline" style="display:inline-block; text-decoration:none;">
+          Download PNG
+        </a>
+      `;
+    }
+
+    async function loadAdminMenu() {
+      const res = await fetch("/api/menu?all=true");
+      const items = await res.json();
+      const list = document.getElementById("adminMenuList");
+
+      list.innerHTML = items.map(item => `
+        <div class="cart-row">
+          <div>
+            <strong>${item.name}</strong>
+            <span style="font-size:0.82rem; color:#6b7280;"> • ${item.category} • ₹${item.price.toFixed(0)}</span>
+          </div>
+          <button
+            class="btn ${item.is_available ? '' : 'btn-outline'}"
+            style="background:${item.is_available ? '#16a34a' : '#fff'}; color:${item.is_available ? '#fff' : '#dc2626'}; border-color:#dc2626;"
+            onclick="toggleStock(${item.item_id})"
+          >
+            ${item.is_available ? "In Stock" : "Out of Stock"}
+          </button>
+        </div>
+      `).join("");
+    }
+
+    async function addDish(e) {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById("dishName").value,
+        category: document.getElementById("dishCategory").value,
+        price: Number(document.getElementById("dishPrice").value),
+        is_veg: document.getElementById("dishIsVeg").checked
+      };
+
+      const res = await fetch("/api/menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      if (res.ok) {
+        document.getElementById("addDishForm").reset();
+        document.getElementById("dishIsVeg").checked = true;
+        loadAdminMenu();
+      } else {
+        alert("Could not add dish.");
+      }
+    }
+
+    async function toggleStock(itemId) {
+      const res = await fetch(`/api/menu/${itemId}/toggle`, { method: "PATCH" });
+      if (res.ok) {
+        loadAdminMenu();
+      }
+    }
+
+    loadStats();
+    loadAdminMenu();
+    setInterval(loadStats, 5000);
+  </script>
+</body>
+</html>

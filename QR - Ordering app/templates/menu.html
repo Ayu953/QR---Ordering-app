@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Digital Menu - Table {{ table_number }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body data-table="{{ table_number }}">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Spice &amp; Co. Digital Menu</h1>
+      <p>Scan • Order • Track Live</p>
+    </div>
+    <div class="table-badge">Table #{{ table_number }}</div>
+  </header>
+
+  <main class="container">
+    <!-- Live Active Order Tracker -->
+    <div id="trackerContainer"></div>
+
+    <!-- Search & Veg Filter -->
+    <div class="controls">
+      <input
+        type="text"
+        id="searchInput"
+        class="search-input"
+        placeholder="Search dishes..."
+        oninput="renderMenu()"
+      />
+      <label class="veg-toggle">
+        <input type="checkbox" id="vegOnlyCheckbox" onchange="renderMenu()" />
+        Veg Only
+      </label>
+    </div>
+
+    <!-- Category Pills -->
+    <div id="categoryBar" class="category-bar"></div>
+
+    <!-- Menu Items -->
+    <div id="menuGrid" class="menu-grid">
+      <p>Loading menu...</p>
+    </div>
+  </main>
+
+  <!-- Floating Bottom Cart Bar -->
+  <div id="cartBar" class="cart-bar" style="display: none;" onclick="openCart()">
+    <span id="cartSummary">0 items • ₹0</span>
+    <strong>View Cart &rarr;</strong>
+  </div>
+
+  <!-- Cart Drawer Modal -->
+  <div id="cartModal" class="modal-backdrop" onclick="closeCartOnBackdrop(event)">
+    <div class="modal-sheet">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2>Your Order (Table #{{ table_number }})</h2>
+        <button class="btn btn-outline" onclick="closeCart()">Close</button>
+      </div>
+      <div id="cartItemsList"></div>
+      <div class="cart-total">
+        <span>Total Payable</span>
+        <span id="modalTotal">₹0</span>
+      </div>
+      <button id="placeOrderBtn" class="btn" style="width:100%; padding:12px; font-size:1rem;" onclick="submitOrder()">
+        Place Order
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const TABLE_NUMBER = Number(document.body.dataset.table) || 1;
+    const CART_KEY = `cart_table_${TABLE_NUMBER}`;
+    const ORDER_KEY = `active_order_table_${TABLE_NUMBER}`;
+
+    let menuItems = [];
+    let selectedCategory = "All";
+    let cart = JSON.parse(localStorage.getItem(CART_KEY) || "{}");
+    let activeOrderId = localStorage.getItem(ORDER_KEY);
+
+    async function loadMenu() {
+      const res = await fetch("/api/menu");
+      menuItems = await res.json();
+      renderCategories();
+      renderMenu();
+      updateCartUI();
+    }
+
+    function renderCategories() {
+      const categories = ["All", ...new Set(menuItems.map(item => item.category))];
+      const bar = document.getElementById("categoryBar");
+      bar.innerHTML = categories.map(cat => `
+        <button class="cat-pill ${cat === selectedCategory ? "active" : ""}"
+                onclick="selectCategory('${cat}')">${cat}</button>
+      `).join("");
+    }
+
+    function selectCategory(cat) {
+      selectedCategory = cat;
+      renderCategories();
+      renderMenu();
+    }
+
+    function renderMenu() {
+      const query = document.getElementById("searchInput").value.toLowerCase();
+      const vegOnly = document.getElementById("vegOnlyCheckbox").checked;
+
+      const filtered = menuItems.filter(item => {
+        const matchesCat = selectedCategory === "All" || item.category === selectedCategory;
+        const matchesVeg = !vegOnly || item.is_veg === 1;
+        const matchesText = item.name.toLowerCase().includes(query);
+        return matchesCat && matchesVeg && matchesText;
+      });
+
+      const grid = document.getElementById("menuGrid");
+      if (filtered.length === 0) {
+        grid.innerHTML = "<p>No matching dishes found.</p>";
+        return;
+      }
+
+      grid.innerHTML = filtered.map(item => {
+        const qty = cart[item.item_id] || 0;
+        return `
+          <div class="menu-card">
+            <div>
+              <div class="diet-icon ${item.is_veg ? "" : "nonveg"}"><span></span></div>
+              <div class="item-title">${item.name}</div>
+              <div class="item-cat">${item.category}</div>
+              <div class="item-price">₹${item.price.toFixed(0)}</div>
+            </div>
+            <div>
+              ${qty === 0
+                ? `<button class="btn btn-outline" onclick="changeQty(${item.item_id}, 1)">+ Add</button>`
+                : `<div class="stepper">
+                     <button onclick="changeQty(${item.item_id}, -1)">-</button>
+                     <span>${qty}</span>
+                     <button onclick="changeQty(${item.item_id}, 1)">+</button>
+                   </div>`
+              }
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function changeQty(itemId, delta) {
+      const next = (cart[itemId] || 0) + delta;
+      if (next <= 0) {
+        delete cart[itemId];
+      } else {
+        cart[itemId] = next;
+      }
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+      renderMenu();
+      updateCartUI();
+      renderCartModal();
+    }
+
+    function updateCartUI() {
+      let totalQty = 0;
+      let totalPrice = 0;
+
+      for (const [id, qty] of Object.entries(cart)) {
+        const item = menuItems.find(m => m.item_id === Number(id));
+        if (item) {
+          totalQty += qty;
+          totalPrice += item.price * qty;
+        }
+      }
+
+      const bar = document.getElementById("cartBar");
+      if (totalQty > 0) {
+        bar.style.display = "flex";
+        document.getElementById("cartSummary").textContent = `${totalQty} item(s) • ₹${totalPrice.toFixed(0)}`;
+      } else {
+        bar.style.display = "none";
+      }
+    }
+
+    function openCart() {
+      renderCartModal();
+      document.getElementById("cartModal").classList.add("open");
+    }
+
+    function closeCart() {
+      document.getElementById("cartModal").classList.remove("open");
+    }
+
+    function closeCartOnBackdrop(e) {
+      if (e.target.id === "cartModal") closeCart();
+    }
+
+    function renderCartModal() {
+      const list = document.getElementById("cartItemsList");
+      const entries = Object.entries(cart);
+      let total = 0;
+
+      if (entries.length === 0) {
+        list.innerHTML = "<p style='padding:12px 0; color:#6b7280;'>Your cart is empty.</p>";
+        document.getElementById("modalTotal").textContent = "₹0";
+        return;
+      }
+
+      list.innerHTML = entries.map(([id, qty]) => {
+        const item = menuItems.find(m => m.item_id === Number(id));
+        if (!item) return "";
+        const sub = item.price * qty;
+        total += sub;
+        return `
+          <div class="cart-row">
+            <div>
+              <strong>${item.name}</strong>
+              <div style="font-size:0.82rem; color:#6b7280;">₹${item.price} x ${qty}</div>
+            </div>
+            <div class="stepper">
+              <button onclick="changeQty(${item.item_id}, -1)">-</button>
+              <span>${qty}</span>
+              <button onclick="changeQty(${item.item_id}, 1)">+</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      document.getElementById("modalTotal").textContent = `₹${total.toFixed(0)}`;
+    }
+
+    async function submitOrder() {
+      const items = Object.entries(cart).map(([item_id, quantity]) => ({
+        item_id: Number(item_id),
+        quantity
+      }));
+      if (items.length === 0) return;
+
+      const btn = document.getElementById("placeOrderBtn");
+      btn.disabled = true;
+      btn.textContent = "Placing Order...";
+
+      try {
+        const res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ table_number: TABLE_NUMBER, items })
+        });
+
+        const text = await res.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          throw new Error("Server error. Check the VS Code terminal for details.");
+        }
+
+        if (!res.ok) {
+          throw new Error(data.error || "Could not place order");
+        }
+
+        cart = {};
+        localStorage.removeItem(CART_KEY);
+        activeOrderId = data.order_id;
+        localStorage.setItem(ORDER_KEY, activeOrderId);
+
+        closeCart();
+        renderMenu();
+        updateCartUI();
+        pollOrderStatus();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Place Order";
+      }
+    }
+
+    async function pollOrderStatus() {
+      const container = document.getElementById("trackerContainer");
+      if (!activeOrderId) {
+        container.innerHTML = "";
+        return;
+      }
+
+      const res = await fetch(`/api/orders/${activeOrderId}`);
+      if (!res.ok) {
+        localStorage.removeItem(ORDER_KEY);
+        activeOrderId = null;
+        container.innerHTML = "";
+        return;
+      }
+
+      const order = await res.json();
+      if (order.status === "Paid") {
+        localStorage.removeItem(ORDER_KEY);
+        activeOrderId = null;
+        container.innerHTML = "";
+        return;
+      }
+
+      const messages = {
+        Pending: "Order received! Waiting for kitchen confirmation.",
+        Preparing: "Chef is preparing your food now.",
+        Served: "Your food has been served. Enjoy your meal!"
+      };
+
+      container.innerHTML = `
+        <div class="tracker-box">
+          <div class="tracker-header">
+            <strong>Order #${order.order_id} • ₹${order.total_amount.toFixed(0)}</strong>
+            <span class="status-pill status-${order.status}">${order.status}</span>
+          </div>
+          <p style="font-size:0.88rem; color:#4b5563;">${messages[order.status] || ""}</p>
+        </div>
+      `;
+    }
+
+    loadMenu();
+    pollOrderStatus();
+    setInterval(pollOrderStatus, 5000);
+  </script>
+</body>
+</html>
